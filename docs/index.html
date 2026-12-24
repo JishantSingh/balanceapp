@@ -65,32 +65,49 @@
   </header>
   <div class="rule-double"></div>
 
+  <!-- the totals double as one-tap filters for the list below -->
   <div class="summary card">
-    <div class="summary-cell">
+    <button type="button" class="summary-cell" data-filter="due" aria-pressed="false">
       <span class="summary-label">you'll get</span>
       <span id="sum-get" class="summary-amt amt-due">₹0</span>
-    </div>
+    </button>
     <div class="summary-sep"></div>
-    <div class="summary-cell">
+    <button type="button" class="summary-cell" data-filter="adv" aria-pressed="false">
       <span class="summary-label">you'll give</span>
       <span id="sum-give" class="summary-amt amt-adv">₹0</span>
-    </div>
+    </button>
     <div class="summary-sep"></div>
-    <div class="summary-cell">
+    <button type="button" class="summary-cell" data-filter="all" aria-pressed="false">
       <span class="summary-label">customers</span>
       <span id="sum-count" class="summary-amt">0</span>
-    </div>
+    </button>
   </div>
 
-  <div class="searchbar">
-    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <input id="search" type="search" placeholder="Search customer…" autocomplete="off">
+  <div class="search-row">
+    <div class="searchbar">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <input id="search" type="search" placeholder="Search customer…" autocomplete="off">
+    </div>
+    <button type="button" id="btn-view" class="viewbtn" title="Sort &amp; filter" aria-label="Sort and filter" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span id="view-dot" class="view-dot" hidden></span>
+    </button>
+  </div>
+  <!-- whenever the list is not the default one, say so: a filtered list must
+       never look like customers have gone missing -->
+  <div id="view-status" class="view-status" hidden>
+    <span id="view-status-text"></span>
+    <button type="button" id="view-clear" class="view-clear">Reset</button>
   </div>
 
   <ol id="customer-list" class="customer-list"></ol>
   <div id="home-empty" class="empty" hidden>
     <p class="empty-title">No customers yet</p>
     <p class="empty-sub">Add your first customer and start<br>writing udhaar in your own bahi.</p>
+  </div>
+  <div id="filter-empty" class="empty" hidden>
+    <p id="filter-empty-title" class="empty-title"></p>
+    <button type="button" id="filter-empty-all" class="btn btn-ghost">Sab customers dikhayein</button>
   </div>
   <!-- a search that matches nothing is not an empty screen: the typed name is
        almost always the customer who still has to be created (audit 3.2) -->
@@ -380,6 +397,33 @@
 </dialog>
 
 <!-- ============ LEDGER SWITCH DIALOG ============ -->
+<!-- ============ HOME: SORT & FILTER ============ -->
+<dialog id="dlg-view" class="sheet" aria-labelledby="view-title">
+  <form method="dialog">
+    <div id="view-title" class="sheet-title">Sort &amp; filter</div>
+    <div class="field-label">Show</div>
+    <div id="view-filters" class="opt-list" role="group" aria-label="Show">
+      <button type="button" class="opt" data-filter="all"><span>All customers</span><em id="view-n-all"></em></button>
+      <button type="button" class="opt" data-filter="due"><span>Milenge <small>you'll get</small></span><em id="view-n-due"></em></button>
+      <button type="button" class="opt" data-filter="adv"><span>Denge <small>you'll give</small></span><em id="view-n-adv"></em></button>
+      <button type="button" class="opt" data-filter="settled"><span>Settled <small>₹0</small></span><em id="view-n-settled"></em></button>
+    </div>
+    <div class="field-label">Sort by</div>
+    <div id="view-sorts" class="opt-list" role="group" aria-label="Sort by">
+      <button type="button" class="opt" data-sort="recent"><span>Recent activity</span></button>
+      <button type="button" class="opt" data-sort="amt-desc"><span>Amount: high → low</span></button>
+      <button type="button" class="opt" data-sort="amt-asc"><span>Amount: low → high</span></button>
+      <button type="button" class="opt" data-sort="name-asc"><span>Name: A → Z</span></button>
+      <button type="button" class="opt" data-sort="name-desc"><span>Name: Z → A</span></button>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" id="view-reset" class="btn btn-ghost">Reset</button>
+      <span class="flex-spring"></span>
+      <button type="button" class="btn btn-ink" data-close>Done</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- An invite link for a different ledger (or a refreshed key) never applies
      itself silently: this phone's khata is at stake (audit 0.3). -->
 <dialog id="dlg-switch" class="sheet">
