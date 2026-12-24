@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createBackend } from '../mock-backend.mjs';
-import { openLedger, lsJSON } from './helpers.mjs';
+import { openLedger, openCustomer, addEntry, lsJSON, inviteHash, OTHER_EXEC } from './helpers.mjs';
 
 /* Four customers, one of each kind, with activity dates that disagree with
    both the alphabet and the amounts so every sort has a distinct order:
@@ -96,6 +96,8 @@ test('totals are one-tap filters: tap to apply, tap again or "customers" to clea
   await expect(get).toHaveAttribute('aria-pressed', 'false');
   await give.click();
   await expect(page.locator('.customer-row')).toHaveCount(5);
+  // "customers" is the way back to everyone; it never lights up as a filter itself
+  await expect(page.locator('.summary-cell[aria-pressed="true"]')).toHaveCount(0);
   await get.click();
   await page.locator('.summary-cell[data-filter="all"]').click();
   await expect(page.locator('.customer-row')).toHaveCount(5);
@@ -149,4 +151,151 @@ test('a newly added customer is never hidden behind an active filter', async ({ 
   await page.locator('#cust-save').click();
   await expect(page.locator('.customer-row', { hasText: 'Farid' })).toBeVisible();
   await expect(page.locator('.customer-row')).toHaveCount(6);
+});
+
+test('a filter set in the demo does not follow the merchant out of it', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#btn-demo').click();
+  await page.locator('.customer-row').first().waitFor();
+  await page.locator('.summary-cell[data-filter="adv"]').click();
+  await expect(page.locator('#view-status')).toBeVisible();
+  await page.locator('#btn-settings').click();
+  await page.locator('#btn-leave-demo').click();
+  await page.locator('#btn-demo').click();
+  await page.locator('.customer-row').first().waitFor();
+  await expect(page.locator('#view-status')).toBeHidden();
+  await expect(page.locator('.customer-row')).toHaveCount(await page.locator('#sum-count').innerText().then(Number));
+});
+
+test('a filter does not follow the merchant into a different khata', async ({ page }) => {
+  /* Switched from Settings, not by invite link: a link reloads the page, which
+     would clear the filter by accident and prove nothing. */
+  const a = createBackend(ledger());
+  const b = createBackend({ key: 'otherkey', url: OTHER_EXEC,
+    users: [{ user_id: 'z1', name: 'Naya Khata Wala', created_at: '2026-08-01', phone: '', cohort: '', last_reminded: '', token: '' }] });
+  await a.install(page, { only: true });
+  await b.install(page, { only: true });
+  await page.goto('/' + inviteHash(a));
+  await expect(page.locator('.customer-row')).toHaveCount(5);
+  await pick(page, { filter: 'adv', sort: 'name-desc' });
+  expect(await names(page)).toEqual(['Esha', 'Bala']);
+
+  await page.locator('#btn-settings').click();
+  await page.locator('.settings-conn summary').click();
+  await page.locator('#set-url').fill(OTHER_EXEC);
+  await page.locator('#set-key').fill('otherkey');
+  await page.locator('#dlg-settings button[type="submit"]').click();
+  await page.locator('#switch-go').click();
+
+  // a settled customer: the Denge filter would have hidden the whole new khata
+  await expect(page.locator('.customer-row', { hasText: 'Naya Khata Wala' })).toBeVisible();
+  await expect(page.locator('#filter-empty')).toBeHidden();
+  // the sort is a habit of this phone, not of the khata: it stays
+  await expect(page.locator('#view-status')).toHaveText(/^\s*Name: Z → A\s*Reset\s*$/);
+});
+
+test('the list follows the money live: settling a customer moves them out of Milenge', async ({ page }) => {
+  await openLedger(page, createBackend(ledger()));
+  await page.locator('.summary-cell[data-filter="due"]').click();
+  await openCustomer(page, 'Deepak');
+  await addEntry(page, { type: 'received', amount: 100 });
+  await page.locator('#btn-back').click();
+  // the filter survived the trip to the customer screen, and Deepak is now settled
+  await expect(page.locator('.summary-cell[data-filter="due"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await names(page)).toEqual(['asha']);
+  await expect(page.locator('#view-status')).toContainText('Milenge (1)');
+  await page.locator('#btn-view').click();
+  await expect(page.locator('#view-n-due')).toHaveText('1');
+  await expect(page.locator('#view-n-settled')).toHaveText('2');
+});
+
+test('a sync keeps the chosen filter and sort, and applies them to what arrived', async ({ page }) => {
+  const backend = createBackend(ledger());
+  await openLedger(page, backend);
+  await pick(page, { filter: 'due', sort: 'amt-desc' });
+  backend.state.users.push({ user_id: 'u9', name: 'Gita', created_at: '2026-08-10', phone: '', cohort: '', last_reminded: '', token: '' });
+  backend.state.transactions.push({ id: 't9', user_name: 'u9', date: '2026-08-10', type: 'given', amount: 500, comment: '', photo: '' });
+  await page.locator('#btn-refresh').click();
+  await expect(page.locator('.customer-row')).toHaveCount(3);
+  expect(await names(page)).toEqual(['asha', 'Gita', 'Deepak']);
+  await expect(page.locator('#view-status')).toContainText('Milenge (3) · Amount: high → low');
+});
+
+test('equal amounts fall back to recent activity, so the order never shuffles', async ({ page }) => {
+  const data = ledger();
+  data.transactions.push({ id: 't7', user_name: 'u3', date: '2026-08-04', type: 'given', amount: 100, comment: '', photo: '' });
+  await openLedger(page, createBackend(data));           // Chetan +100 (08-04), Deepak +100 (08-09)
+  await pick(page, { sort: 'amt-desc' });
+  expect(await names(page)).toEqual(['asha', 'Deepak', 'Chetan', 'Esha', 'Bala']);
+  await pick(page, { sort: 'amt-asc' });
+  expect(await names(page)).toEqual(['Bala', 'Esha', 'Deepak', 'Chetan', 'asha']);
+});
+
+test('name sort reads numbers as numbers and ignores case and accents', async ({ page }) => {
+  const u = (id, name) => ({ user_id: id, name, created_at: '2026-07-01', phone: '', cohort: '', last_reminded: '', token: '' });
+  await openLedger(page, createBackend({
+    users: [u('a', 'Shop 10'), u('b', 'shop 2'), u('c', 'Émile'), u('d', 'eshwar'), u('e', 'Zed')],
+    transactions: [],
+  }));
+  await pick(page, { sort: 'name-asc' });
+  expect(await names(page)).toEqual(['Émile', 'eshwar', 'shop 2', 'Shop 10', 'Zed']);
+});
+
+for (const junk of ['{"sort":"by-moon-phase"}', 'not json', '"recent"', 'null', '[]', '{"filter":"due"}']) {
+  test(`a junk or outdated saved view (${junk}) is ignored, not trusted`, async ({ page }) => {
+    await page.addInitScript((v) => localStorage.setItem('bahi.view', v), junk);
+    await openLedger(page, createBackend(ledger()));
+    await expect(page.locator('.customer-row')).toHaveCount(5);   // a stored filter is never honoured
+    expect(await names(page)).toEqual(['Deepak', 'Bala', 'asha', 'Chetan', 'Esha']);
+    await expect(page.locator('#view-status')).toBeHidden();
+    // and the app still works: a fresh choice replaces the junk
+    await page.addInitScript(() => {});
+    await pick(page, { sort: 'name-asc' });
+    expect(await page.evaluate(() => localStorage.getItem('bahi.view'))).toBe('{"sort":"name-asc"}');
+  });
+}
+
+test('a choice applies the moment it is tapped, and Esc closes the sheet without undoing it', async ({ page }) => {
+  await openLedger(page, createBackend(ledger()));
+  await page.locator('#btn-view').click();
+  await page.locator('#view-sorts .opt[data-sort="name-asc"]').click();
+  await expect(page.locator('#view-sorts .opt[data-sort="name-asc"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#view-sorts .opt[aria-pressed="true"]')).toHaveCount(1);
+  await expect(page.locator('#view-filters .opt[aria-pressed="true"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dlg-view')).toBeHidden();
+  expect(await names(page)).toEqual(['asha', 'Bala', 'Chetan', 'Deepak', 'Esha']);
+  // Reset inside the sheet clears both and leaves the sheet open
+  await pick(page, { filter: 'due' });
+  await page.locator('#btn-view').click();
+  await page.locator('#view-reset').click();
+  await expect(page.locator('#dlg-view')).toBeVisible();
+  await expect(page.locator('#view-filters .opt[data-filter="all"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#view-sorts .opt[data-sort="recent"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await lsJSON(page, 'bahi.view')).toEqual({ sort: 'recent' });
+});
+
+test('no customers at all still shows the first-run empty state, whatever the filter', async ({ page }) => {
+  await openLedger(page, createBackend({ users: [], transactions: [] }));
+  await page.locator('.summary-cell[data-filter="due"]').click();
+  await expect(page.locator('#home-empty')).toBeVisible();
+  await expect(page.locator('#filter-empty')).toBeHidden();
+});
+
+test('phone widths keep the search row, status line and sheet inside the page', async ({ page }) => {
+  await openLedger(page, createBackend(ledger()));
+  await pick(page, { filter: 'settled', sort: 'amt-desc' });   // the longest status line
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const btn = await page.locator('#btn-view').boundingBox();
+    expect(btn.width).toBeGreaterThanOrEqual(44);            // a real touch target
+    expect(btn.x + btn.width).toBeLessThanOrEqual(width);
+    await page.locator('#btn-view').click();
+    // every option and the Done button are reachable on a short screen
+    await page.locator('#view-sorts .opt[data-sort="name-desc"]').scrollIntoViewIfNeeded();
+    await expect(page.locator('#view-sorts .opt[data-sort="name-desc"]')).toBeInViewport();
+    await expect(page.locator('#dlg-view [data-close]')).toBeInViewport();
+    await page.locator('#dlg-view [data-close]').click();
+  }
 });

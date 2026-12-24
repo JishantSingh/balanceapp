@@ -1520,6 +1520,7 @@ function wipeLedgerData() {
   queue = [];
   failed = [];
   thumbs = {};
+  view.filter = 'all';   // a filter belongs to the khata it was set on
   Object.keys(photoCache).forEach((k) => delete photoCache[k]);
   Object.keys(demoPhotos).forEach((k) => delete demoPhotos[k]);
   currentCustomerId = null;
@@ -3029,6 +3030,7 @@ function init() {
     queue = [];
     failed = [];
     currentCustomerId = null;
+    view.filter = 'all';
     render();
     connectNote('');
     $('connect-error').hidden = true;
