@@ -1104,9 +1104,13 @@ function txnsOf(userId) {
 }
 
 // positive = customer owes you (due) · negative = you owe customer (advance)
+// Rounded to paise here, at the one source, so float dust (0.1 + 0.2 - 0.3)
+// can never make the home list, its filters and the customer screen disagree
+// about whether somebody is milenge, denge or settled.
 function balanceOf(userId) {
-  return txnsOf(userId).reduce(
-    (sum, t) => sum + (t.type === 'received' ? -1 : 1) * (Number(t.amount) || 0), 0);
+  const sum = txnsOf(userId).reduce(
+    (acc, t) => acc + (t.type === 'received' ? -1 : 1) * (Number(t.amount) || 0), 0);
+  return Math.round(sum * 100) / 100;
 }
 
 /* What a phone number may look like before it is allowed into the ledger
