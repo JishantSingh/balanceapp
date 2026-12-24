@@ -153,6 +153,23 @@ test('a newly added customer is never hidden behind an active filter', async ({ 
   await expect(page.locator('.customer-row')).toHaveCount(6);
 });
 
+test('paise that net to zero count as settled, not as a ₹0 milenge', async ({ page }) => {
+  const data = ledger();
+  const t = (id, type, amount) => ({ id, user_name: 'u3', date: '2026-08-03', type, amount, comment: '', photo: '' });
+  data.transactions.push(t('p1', 'given', 0.1), t('p2', 'given', 0.2), t('p3', 'received', 0.3));
+  await openLedger(page, createBackend(data));
+  await pick(page, { filter: 'settled' });
+  expect(await names(page)).toEqual(['Chetan']);
+  await pick(page, { filter: 'due' });
+  expect(await names(page)).toEqual(['Deepak', 'asha']);
+  // and every other screen agrees with the list about who is settled
+  await pick(page, { filter: 'all' });
+  await expect(page.locator('.customer-row', { hasText: 'Chetan' }).locator('.customer-amt small')).toHaveCount(0);
+  await openCustomer(page, 'Chetan');
+  await expect(page.locator('#bal-word')).toHaveText('settled up');
+  await expect(page.locator('#btn-remind')).toBeHidden();
+});
+
 test('a filter set in the demo does not follow the merchant out of it', async ({ page }) => {
   await page.goto('/');
   await page.locator('#btn-demo').click();

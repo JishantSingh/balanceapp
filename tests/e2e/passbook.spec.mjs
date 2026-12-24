@@ -26,6 +26,19 @@ test('passbook link renders name, balance, and history — and only safe fields'
   expect(html).not.toContain('Sunita');
 });
 
+test('paise that net to zero read as settled up in the passbook too', async ({ page }) => {
+  const data = seedLedger();
+  const t = (id, type, amount) => ({ id, user_name: 'u2', date: '2026-08-03', type, amount, comment: '', photo: '' });
+  data.transactions.push(t('p1', 'given', 0.1), t('p2', 'given', 0.2), t('p3', 'received', 0.3));
+  const backend = createBackend(data);
+  await backend.install(page);
+  await page.goto('/' + passbookHash('tok_sunita_123456789'));
+  await expect(page.locator('#pb-name')).toHaveText('Sunita Tailor');
+  await expect(page.locator('#pb-list .txn-row')).toHaveCount(3);
+  await expect(page.locator('#pb-word')).toHaveText('settled up');
+  await expect(page.locator('#pb-amt')).not.toHaveClass(/due|adv/);
+});
+
 test('a revoked/invalid passbook token shows an error, not a ledger', async ({ page }) => {
   const backend = createBackend(seedLedger());
   await backend.install(page);

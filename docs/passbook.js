@@ -96,7 +96,8 @@
     }
     const txns = data.transactions.slice().sort((a, b) => parseDate(b.date) - parseDate(a.date));
     const money = value => currency + numbers.format(Math.abs(Number(value) || 0));
-    const balance = txns.reduce((sum, txn) => sum + (txn.type === 'received' ? -1 : 1) * (Number(txn.amount) || 0), 0);
+    // rounded to paise exactly as the owner app's balanceOf does, so both sides agree on "settled"
+    const balance = Math.round(txns.reduce((sum, txn) => sum + (txn.type === 'received' ? -1 : 1) * (Number(txn.amount) || 0), 0) * 100) / 100;
     const fragment = document.createDocumentFragment();
     let lastMonth = '';
     txns.forEach(txn => {
