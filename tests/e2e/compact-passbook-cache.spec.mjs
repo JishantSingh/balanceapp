@@ -54,14 +54,14 @@ async function oldInstallation(page, context, worker = oldWorker) {
   });
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   expect(await page.evaluate(() => window.ownerBootstrapExecuted)).toBe(true);
-  expect(await page.evaluate(() => caches.keys())).toContain(worker === oldWorker ? 'bahi-shell-v28' : 'bahi-shell-v29');
+  expect(await page.evaluate(() => caches.keys())).toContain(worker === oldWorker ? 'bahi-shell-v28' : 'bahi-shell-v30');
   legacy = false;
   paths.length = 0;
   return { base, paths, posts, down: () => { backendDown = true; },
     close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
 }
 
-test('v29 caches only the reader shell: offline reload and invalid hashes never reveal owner data', async ({ page, context }) => {
+test('v30 caches only the reader shell: offline reload and invalid hashes never reveal owner data', async ({ page, context }) => {
   const fixture = await oldInstallation(page, context, currentWorker);
   try {
     await page.goto(fixture.base + 'p/#MOCKDEPLOY.tok_customer_123456');
@@ -78,7 +78,7 @@ test('v29 caches only the reader shell: offline reload and invalid hashes never 
     fixture.down();
     await context.setOffline(true);
     const hashes = await page.evaluate(async () => {
-      const cache = await caches.open('bahi-shell-v29');
+      const cache = await caches.open('bahi-shell-v30');
       return (await cache.keys()).map(req => new URL(req.url).hash);
     });
     expect(hashes.every(hash => hash === '')).toBe(true);

@@ -17,6 +17,7 @@ const LS_CACHE = 'bahi.cache';
 const LS_DEMO = 'bahi.demo';
 const LS_QUEUE = 'bahi.queue';
 const LS_FAILED = 'bahi.failed';
+const LS_VIEW = 'bahi.view';         // home list sort choice — a device preference
 const LS_PINLOCK = 'bahi.pinlock';   // PIN attempt limiter — counters only, never digits
 
 /* A passbook link the merchant revoked keeps this sentinel in the token cell:
@@ -1134,6 +1135,87 @@ function normalizePhone(raw) {
   return digits;
 }
 
+// ---------------------------------------------------------------- home: sort & filter
+
+/* Which customers the home list shows, and in what order. The sort is a habit
+   and is remembered on this device; the filter is not — reopening the app on a
+   filtered list would look like customers had gone missing. */
+const VIEW_FILTERS = { all: 'All customers', due: 'Milenge', adv: 'Denge', settled: 'Settled' };
+const VIEW_SORTS = {
+  recent: 'Recent activity',
+  'amt-desc': 'Amount: high → low',
+  'amt-asc': 'Amount: low → high',
+  'name-asc': 'Name: A → Z',
+  'name-desc': 'Name: Z → A',
+};
+const VIEW_EMPTY = {
+  all: 'koi customer nahi',
+  due: 'Kisi se lena baaki nahi hai',
+  adv: 'Kisi ko dena baaki nahi hai',
+  settled: 'Koi settled customer nahi hai',
+};
+const view = { filter: 'all', sort: 'recent' };
+(() => {
+  const saved = loadJSON(LS_VIEW);
+  if (saved && VIEW_SORTS[saved.sort]) view.sort = saved.sort;
+})();
+
+function setView(patch) {
+  if (patch.filter && VIEW_FILTERS[patch.filter]) view.filter = patch.filter;
+  if (patch.sort && VIEW_SORTS[patch.sort]) {
+    view.sort = patch.sort;
+    try { saveJSON(LS_VIEW, { sort: view.sort }); } catch (e) { /* preference only */ }
+  }
+  renderHome();
+}
+
+function viewMatches(bal) {
+  return view.filter === 'all' || (view.filter === 'due' ? bal > 0 : view.filter === 'adv' ? bal < 0 : bal === 0);
+}
+
+function viewComparator() {
+  // created_at has no time of day, so a customer made two seconds ago ties
+  // with everyone who transacted today and falls to the bottom. The local
+  // _created stamp breaks that tie in favour of the newest (audit 0.8).
+  const recent = (a, b) => (b.last - a.last) || ((b.u._created || 0) - (a.u._created || 0));
+  const byName = (a, b) => String(a.u.name).localeCompare(String(b.u.name), undefined, { sensitivity: 'base', numeric: true });
+  // Amounts are signed under "All": the biggest milenge on top, the biggest
+  // denge at the bottom. Inside Denge the list is all one direction, so
+  // "high" means the largest amount owed.
+  const amt = (it) => (view.filter === 'adv' ? -it.bal : it.bal);
+  switch (view.sort) {
+    case 'amt-desc': return (a, b) => (amt(b) - amt(a)) || recent(a, b);
+    case 'amt-asc': return (a, b) => (amt(a) - amt(b)) || recent(a, b);
+    case 'name-asc': return (a, b) => byName(a, b) || recent(a, b);
+    case 'name-desc': return (a, b) => byName(b, a) || recent(a, b);
+    default: return recent;
+  }
+}
+
+function renderViewControls(counts, shown) {
+  const custom = view.filter !== 'all' || view.sort !== 'recent';
+  $('btn-view').classList.toggle('on', custom);
+  $('view-dot').hidden = !custom;
+  $('view-status').hidden = !custom;
+  if (custom) {
+    const parts = [];
+    if (view.filter !== 'all') parts.push(`${VIEW_FILTERS[view.filter]} (${shown})`);
+    if (view.sort !== 'recent') parts.push(VIEW_SORTS[view.sort]);
+    $('view-status-text').textContent = parts.join(' · ');
+  }
+  document.querySelectorAll('.summary-cell[data-filter]').forEach((b) => {
+    // "customers" is the way back to everyone, never a pressed state itself
+    b.setAttribute('aria-pressed', String(b.dataset.filter !== 'all' && b.dataset.filter === view.filter));
+  });
+  document.querySelectorAll('#view-filters .opt').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.filter === view.filter));
+    $('view-n-' + b.dataset.filter).textContent = counts[b.dataset.filter];
+  });
+  document.querySelectorAll('#view-sorts .opt').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.sort === view.sort));
+  });
+}
+
 // ---------------------------------------------------------------- render: home
 
 function render() {
@@ -1160,12 +1242,12 @@ function renderHome() {
 
   const typed = $('search').value.trim();
   const q = typed.toLowerCase();
-  const filtered = items
-    .filter((it) => !q || it.u.name.toLowerCase().includes(q))
-    // created_at has no time of day, so a customer made two seconds ago ties
-    // with everyone who transacted today and falls to the bottom. The local
-    // _created stamp breaks that tie in favour of the newest (audit 0.8).
-    .sort((a, b) => (b.last - a.last) || ((b.u._created || 0) - (a.u._created || 0)));
+  const named = items.filter((it) => !q || it.u.name.toLowerCase().includes(q));
+  const filtered = named.filter((it) => viewMatches(it.bal)).sort(viewComparator());
+
+  const counts = { all: items.length, due: 0, adv: 0, settled: 0 };
+  items.forEach((it) => { counts[it.bal > 0 ? 'due' : it.bal < 0 ? 'adv' : 'settled']++; });
+  renderViewControls(counts, filtered.length);
 
   $('customer-list').innerHTML = filtered.map((it, i) => {
     const tag = it.bal > 0 ? 'due' : it.bal < 0 ? 'adv' : '';
@@ -1185,9 +1267,16 @@ function renderHome() {
   // A search that matches nothing used to leave a blank screen — the empty
   // state was gated on total customers, not on the filtered count. The typed
   // name is almost always someone who still has to be created (audit 3.2).
-  const noMatch = !!q && filtered.length === 0;
+  // "nahi mila" (and its offer to create the name) is only true when the name
+  // matches nobody at all — not when the filter is what hides the match.
+  const noMatch = !!q && named.length === 0;
+  const filterEmpty = !noMatch && db.users.length > 0 && filtered.length === 0;
   $('home-empty').hidden = db.users.length > 0 || !!q;
   $('search-empty').hidden = !noMatch;
+  $('filter-empty').hidden = !filterEmpty;
+  if (filterEmpty) {
+    $('filter-empty-title').textContent = (q ? `'${typed}' — ` : '') + VIEW_EMPTY[view.filter];
+  }
   if (noMatch) {
     $('search-empty-title').textContent = `'${typed}' nahi mila`;
     $('search-empty-add').textContent = `＋ '${typed}' ko naya customer banayein`;
@@ -1431,6 +1520,7 @@ function wipeLedgerData() {
   queue = [];
   failed = [];
   thumbs = {};
+  view.filter = 'all';   // a filter belongs to the khata it was set on
   Object.keys(photoCache).forEach((k) => delete photoCache[k]);
   Object.keys(demoPhotos).forEach((k) => delete demoPhotos[k]);
   currentCustomerId = null;
@@ -2803,6 +2893,19 @@ function init() {
 
   // home
   $('search').addEventListener('input', renderHome);
+  $('btn-view').addEventListener('click', () => showSheet($('dlg-view')));
+  $('dlg-view').addEventListener('click', (e) => {
+    const opt = e.target.closest('.opt');
+    if (opt) setView({ filter: opt.dataset.filter, sort: opt.dataset.sort });
+  });
+  const resetView = () => setView({ filter: 'all', sort: 'recent' });
+  $('view-reset').addEventListener('click', resetView);
+  $('view-clear').addEventListener('click', resetView);
+  $('filter-empty-all').addEventListener('click', () => setView({ filter: 'all' }));
+  // the totals are one-tap filters; tapping the active one again clears it
+  document.querySelectorAll('.summary-cell[data-filter]').forEach((b) =>
+    b.addEventListener('click', () =>
+      setView({ filter: b.dataset.filter === view.filter ? 'all' : b.dataset.filter })));
   $('btn-refresh').addEventListener('click', () => refresh());
   $('chip-pending').addEventListener('click', () => { toast('Retrying sync…'); retryPhotoJobs(); });
   $('chip-failed').addEventListener('click', () => {
@@ -2927,6 +3030,7 @@ function init() {
     queue = [];
     failed = [];
     currentCustomerId = null;
+    view.filter = 'all';
     render();
     connectNote('');
     $('connect-error').hidden = true;
@@ -3267,6 +3371,7 @@ function init() {
       // _created: the sheet's created_at has no time, so today's new customer
       // ties with today's transactors and loses. Local ms breaks the tie (0.8).
       db.users.push({ user_id: tmpId, name, phone, created_at: todayISO(), token: '', _created: Date.now() });
+      view.filter = 'all';   // a ₹0 newcomer must not vanish behind a filter
       enqueue('addUser', { data: { name, phone } }, tmpId);
       toast(`${name} added`);
     }
